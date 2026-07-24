@@ -6,6 +6,6 @@
 
 #let m3 = m3name(smallcaps[M], [])
 #let m3fs = m3name(smallcaps[M], [FS])
-#let teem3 = m3name(smallcaps[TEEM], [])
+#let teem3 = m3name(smallcaps[TeeM], [])
 #let m3x = m3name(smallcaps[M], [x])
 #let m3v = m3name(smallcaps[M], [v])
