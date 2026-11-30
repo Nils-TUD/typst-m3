@@ -205,7 +205,7 @@
         (in-south: ("rot", inner-gap / 2)),
         text(size: .6em)[UniMux],
         radius: 1pt,
-        fill: unimux-fill,
+        fill: styles.unimux-fill,
         stroke: stroke,
         width: right-width - inner-gap * 2,
       )
