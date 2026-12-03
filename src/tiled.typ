@@ -15,6 +15,7 @@
   app-fill: rgb(250, 250, 250),
   app-stroke: _def-stroke,
   kernel-fill: red.lighten(70%),
+  tilemux-fill: rgb("a8c7e5"),
   unimux-fill: yellow.lighten(70%),
   ep-fill: white,
   ep-stroke: _def-stroke,
@@ -205,7 +206,7 @@
         (in-south: ("rot", inner-gap / 2)),
         text(size: .6em)[UniMux],
         radius: 1pt,
-        fill: unimux-fill,
+        fill: styles.unimux-fill,
         stroke: stroke,
         width: right-width - inner-gap * 2,
       )
@@ -228,10 +229,35 @@
   })
 }
 
+#let _badge(body) = context {
+  let glyph-width = measure(body).width
+  let available-width = .8 * text.size
+  let size = if glyph-width > available-width {
+    text.size * (available-width / glyph-width)
+  } else {
+    text.size
+  }
+  box(
+    width: 1em,
+    height: 1em,
+    fill: styles.app-fill,
+    stroke: .5pt,
+    place(center + horizon, text(size: size, body)),
+  )
+}
+
 /// Draw a TCU block.
 ///
+/// The upper-right badges show `locked` (`true` for `L`, `false` for an empty
+/// square) and `generation` (a non-negative integer). `none` omits either badge.
 /// Named arguments in `..args` are forwarded to `proxim.node`.
-#let tcu(self, pos, label: [TCU], ..args) = {
+#let tcu(self, pos, label: [TCU], locked: none, generation: none, ..args) = {
+  assert(locked == none or type(locked) == bool, message: "locked must be a boolean or none")
+  assert(
+    generation == none or (type(generation) == int and generation >= 0),
+    message: "generation must be a non-negative integer or none",
+  )
+
   let args = cetz.util.merge-dictionary(
     (
       radius: 1pt,
@@ -242,7 +268,22 @@
     ),
     args.named(),
   )
+  // Match Proxim's default rect name when the caller doesn't name the TCU.
+  let name = args.at("name", default: "__r__")
   proxim.node(pos, text(size: .9em, label), ..args)
+
+  if locked != none or generation != none {
+    let badges = stack(
+      dir: ltr,
+      if locked != none { _badge(if locked { [L] } else { [] }) },
+      if generation != none { _badge([#generation]) },
+    )
+    // Keep the overlay's temporary rect from replacing the unnamed TCU's anchors.
+    cetz.draw.group(proxim.node(
+      (in-north-east: name), text(size: .6em, badges),
+      fill: none, stroke: none, inset: 0pt,
+    ))
+  }
 }
 
 /// Populate one grid cell with a CU, an optional TCU, and an optional NoC link.
@@ -253,6 +294,8 @@
 ///
 /// - `cu-func` -- Function used to draw the compute unit, or `none`.
 /// - `tcu-func` -- Function used to draw the TCU, or `none`.
+/// - `id` -- Non-negative tile ID, or `none` to hide the badge (the default).
+///   The badge sits in the upper-left corner of the CU, or of the tile if it has no CU.
 /// - `connect-to-noc` -- Whether to add the vertical CU/TCU link and the TCU's
 ///   connection to the generated NoC row.
 #let tile(
@@ -261,8 +304,13 @@
   name,
   cu-func: cu-core,
   tcu-func: tcu,
+  id: none,
   connect-to-noc: true,
 ) = {
+  assert(
+    id == none or (type(id) == int and id >= 0),
+    message: "Tile ID must be a non-negative integer or none",
+  )
   let (column, row) = pos
   let c = coord(column, row)
   cetz.draw.group(name: name, {
@@ -295,25 +343,37 @@
         }
       }
     }
+    if id != none {
+      let target = if cu-func == none { "border" } else { "cu" }
+      cetz.draw.on-layer(1, proxim.node(
+        (in-north-west: target), text(size: .6em, _badge([#id])),
+        fill: none, stroke: none, inset: 0pt,
+      ))
+    }
   })
 }
 
 /// Populate the grid from an array of tile definitions.
 ///
-/// Each entry in `tiles` must be a dictionary with a `name` key and may override / `cu` and `tcu`
-/// with drawing functions. Entries are placed row-major from the / top-left corner. Extra named
-/// arguments are forwarded to `tile(...)`.
-#let tiles(self, tiles, ..args) = {
+/// Each entry must be a dictionary with a `name` key and may override `cu` and `tcu`
+/// with drawing functions or `none`. Entries are placed row-major from the top-left.
+/// `numbered: true` assigns IDs in placement order, starting at one. An entry's
+/// `id` (including `none`) takes precedence over any shared or automatic ID.
+/// Extra named arguments are forwarded to `tile(...)`.
+#let tiles(self, tiles, numbered: false, ..args) = {
   assert(type(tiles) == array)
+  let options = args.named()
   let (x, y) = (0, 0)
-  for t in tiles {
+  for (index, t) in tiles.enumerate() {
     assert(type(t) == dictionary)
     let (name, cu-func, tcu-func) = (
       t.at("name"),
       t.at("cu", default: cu-core),
       t.at("tcu", default: tcu),
     )
-    tile(self, (x, y), name, cu-func: cu-func, tcu-func: tcu-func, ..args)
+    let default-id = if numbered { index + 1 } else { none }
+    let id = t.at("id", default: options.at("id", default: default-id))
+    tile(self, (x, y), name, cu-func: cu-func, tcu-func: tcu-func, ..(options + (id: id)))
 
     x += 1
     if x == self.columns {
@@ -323,23 +383,121 @@
   }
 }
 
-/// Draw an application box inside `tile`'s CU area.
+#let _mux-presets = (
+  tilemux: (label: [TileMux], fill: styles.tilemux-fill),
+  unimux: (label: [UniMux], fill: styles.unimux-fill),
+)
+
+#let _apps(self, tile, labels, mux, options) = {
+  let count = labels.len()
+  assert(count > 0, message: "Specify at least one application")
+  assert(mux == none or mux in _mux-presets, message: "mux must be none, \"tilemux\", or \"unimux\"")
+
+  let box-style = (radius: 1pt, fill: styles.app-fill, stroke: styles.app-stroke)
+  let fill = options.remove("fill", default: styles.app-fill)
+  let fills = if type(fill) == array { fill } else { (fill,) * count }
+  assert(fills.len() == count, message: "Provide one fill per application label")
+
+  let cu = tile + ".cu"
+  cetz.draw.get-ctx(ctx => {
+    let (cu-width, cu-height) = proxim.coord.resolve-node-size(ctx, 100%, 100%, relative-to: cu)
+    let pad = calc.min(cetz.util.resolve-number(ctx, self.pad), cu-width / 4, cu-height / 4)
+    let inner-width = cu-width - 2 * pad
+    let inner-height = cu-height - 2 * pad
+    let column-gap = calc.min(pad, inner-width / (2 * count))
+    let dims = (
+      width: (inner-width - (count - 1) * column-gap) / count,
+      height: if mux == none { inner-height } else { (inner-height - pad) / 2 },
+    )
+    let app-style = cetz.util.merge-dictionary(box-style + dims, options)
+    // Outer placements can't resolve percentages; both app dimensions refer to the CU.
+    if type(app-style.width) == ratio { app-style.width = float(app-style.width * cu-width) }
+    if type(app-style.height) == ratio { app-style.height = float(app-style.height * cu-height) }
+
+    if mux == none and count == 1 {
+      return proxim.node((in-center: cu), labels.first(), ..app-style, fill: fills.first())
+    }
+
+    let name = app-style.remove("name", default: tile + "-app")
+    let pos = (in-south-west: (cu, pad))
+    if mux != none {
+      let preset = _mux-presets.at(mux)
+      let mux-name = name + "-mux"
+      let mux-style = box-style + (fill: preset.fill, width: inner-width, height: app-style.height)
+      proxim.node((in-south: (cu, pad)), preset.label, name: mux-name, ..mux-style)
+      let alignment = if count == 1 { "center" } else { "left" }
+      pos = (north-of: (mux-name, pad, alignment))
+    }
+
+    for (index, label) in labels.enumerate() {
+      let app-name = if count == 1 { name } else { name + "-" + str(index) }
+      proxim.node(pos, label, name: app-name, ..app-style, fill: fills.at(index))
+      pos = (east-of: (app-name, column-gap))
+    }
+  })
+}
+
+/// Draw an application box inside the CU of a tile created by `tile(...)` or `tiles(...)`.
 ///
-/// `tile` must be the name of a tile group created by `tile(...)` or / `tiles(...)`. Named
-/// arguments in `..args` are forwarded to `proxim.node`.
-#let app(self, tile, label, ..args) = {
-  let c = tile + ".cu"
-  let args = cetz.util.merge-dictionary(
-    (
-      radius: 1pt,
-      fill: styles.app-fill,
-      stroke: styles.app-stroke,
-      width: self.width - self.pad * 4,
-      height: self.height - self.tcu-height - self.gap * 3 - self.pad * 2,
-    ),
-    args.named(),
-  )
-  proxim.node((in-center: (c, self.pad)), label, ..args)
+/// `mux: "tilemux"` or `mux: "unimux"` adds a bar below the app. With `mux: none`
+/// (the default), the app is centered. Named arguments in `..args` style the app
+/// node. Percentage dimensions are relative to the CU; a `height` override also
+/// sets the mux bar's height.
+#let app(self, tile, label, mux: none, ..args) = {
+  _apps(self, tile, (label,), mux, args.named())
+}
+
+/// Draw one application label or an array of labels side by side in one tile.
+///
+/// Defaults to `mux: "tilemux"`; also accepts `"unimux"` or `none`. Pass a common
+/// `fill` or one fill per label. Other options work as in `app(...)` and apply to
+/// every app box. An explicit `name` prefixes multiple apps (`name-0`, `name-1`,
+/// ...) and the mux (`name-mux`).
+#let shared-app(self, tile, labels, mux: "tilemux", ..args) = {
+  let labels = if type(labels) == array { labels } else { (labels,) }
+  _apps(self, tile, labels, mux, args.named())
+}
+
+/// Draw exclusive region badges in one row along the bottom of a tile's CU.
+///
+/// Each region is a `(tile-id, generation)` pair of non-negative integers,
+/// displayed as `TmGn` for tile m, generation n. The row reserves space for at
+/// least four badges; an empty array draws nothing.
+#let exregs(self, tile, regions, fill: styles.app-fill) = {
+  assert(type(regions) == array, message: "regions must be an array of (tile-id, generation) pairs")
+  if regions.len() == 0 { return }
+
+  let labels = regions.map(region => {
+    assert(
+      type(region) == array and region.len() == 2 and region.all(value => type(value) == int and value >= 0),
+      message: "Each region must be a (tile-id, generation) pair of non-negative integers",
+    )
+    let (id, generation) = region
+    text(size: .8em)[T#(id)G#generation]
+  })
+
+  let cu = tile + ".cu"
+  cetz.draw.get-ctx(ctx => {
+    let (cu-width, cu-height) = proxim.coord.resolve-node-size(ctx, 100%, 100%, relative-to: cu)
+    let pad = cetz.util.resolve-number(ctx, self.pad)
+    let columns = calc.max(4, labels.len())
+    let gap = calc.min(pad, cu-width / (columns * 4))
+    let width = (cu-width - (columns + 1) * gap) / columns
+    let height = cu-height / 4
+    let bottom = calc.min(pad, height)
+    let box-style = (width: width, height: height, inset: 0pt, radius: 1pt, fill: fill, stroke: styles.app-stroke)
+
+    for (index, label) in labels.enumerate() {
+      let (label-width, label-height) = cetz.util.measure(ctx, label)
+      let factor = calc.min(1, .9 * width / label-width, .9 * height / label-height)
+      let left = gap + index * (width + gap)
+      proxim.node(
+        (in-south-west: (cu, (left, bottom))),
+        scale(x: factor * 100%, y: factor * 100%, reflow: true, label),
+        ..box-style,
+      )
+    }
+  })
 }
 
 /// Draw a labeled endpoint marker.
