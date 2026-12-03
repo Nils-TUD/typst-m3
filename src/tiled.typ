@@ -15,6 +15,7 @@
   app-fill: rgb(250, 250, 250),
   app-stroke: _def-stroke,
   kernel-fill: red.lighten(70%),
+  tilemux-fill: rgb("a8c7e5"),
   unimux-fill: yellow.lighten(70%),
   ep-fill: white,
   ep-stroke: _def-stroke,
@@ -345,23 +346,79 @@
   }
 }
 
-/// Draw an application box inside `tile`'s CU area.
+#let _mux-presets = (
+  tilemux: (label: [TileMux], fill: styles.tilemux-fill),
+  unimux: (label: [UniMux], fill: styles.unimux-fill),
+)
+
+#let _apps(self, tile, labels, mux, options) = {
+  let count = labels.len()
+  assert(count > 0, message: "Specify at least one application")
+  assert(mux == none or mux in _mux-presets, message: "mux must be none, \"tilemux\", or \"unimux\"")
+
+  let box-style = (radius: 1pt, fill: styles.app-fill, stroke: styles.app-stroke)
+  let fill = options.remove("fill", default: styles.app-fill)
+  let fills = if type(fill) == array { fill } else { (fill,) * count }
+  assert(fills.len() == count, message: "Provide one fill per application label")
+
+  let cu = tile + ".cu"
+  cetz.draw.get-ctx(ctx => {
+    let (cu-width, cu-height) = proxim.coord.resolve-node-size(ctx, 100%, 100%, relative-to: cu)
+    let pad = calc.min(cetz.util.resolve-number(ctx, self.pad), cu-width / 4, cu-height / 4)
+    let inner-width = cu-width - 2 * pad
+    let inner-height = cu-height - 2 * pad
+    let column-gap = calc.min(pad, inner-width / (2 * count))
+    let dims = (
+      width: (inner-width - (count - 1) * column-gap) / count,
+      height: if mux == none { inner-height } else { (inner-height - pad) / 2 },
+    )
+    let app-style = cetz.util.merge-dictionary(box-style + dims, options)
+    // Outer placements can't resolve percentages; both app dimensions refer to the CU.
+    if type(app-style.width) == ratio { app-style.width = float(app-style.width * cu-width) }
+    if type(app-style.height) == ratio { app-style.height = float(app-style.height * cu-height) }
+
+    if mux == none and count == 1 {
+      return proxim.node((in-center: cu), labels.first(), ..app-style, fill: fills.first())
+    }
+
+    let name = app-style.remove("name", default: tile + "-app")
+    let pos = (in-south-west: (cu, pad))
+    if mux != none {
+      let preset = _mux-presets.at(mux)
+      let mux-name = name + "-mux"
+      let mux-style = box-style + (fill: preset.fill, width: inner-width, height: app-style.height)
+      proxim.node((in-south: (cu, pad)), preset.label, name: mux-name, ..mux-style)
+      let alignment = if count == 1 { "center" } else { "left" }
+      pos = (north-of: (mux-name, pad, alignment))
+    }
+
+    for (index, label) in labels.enumerate() {
+      let app-name = if count == 1 { name } else { name + "-" + str(index) }
+      proxim.node(pos, label, name: app-name, ..app-style, fill: fills.at(index))
+      pos = (east-of: (app-name, column-gap))
+    }
+  })
+}
+
+/// Draw an application box inside the CU of a tile created by `tile(...)` or `tiles(...)`.
 ///
-/// `tile` must be the name of a tile group created by `tile(...)` or / `tiles(...)`. Named
-/// arguments in `..args` are forwarded to `proxim.node`.
-#let app(self, tile, label, ..args) = {
-  let c = tile + ".cu"
-  let args = cetz.util.merge-dictionary(
-    (
-      radius: 1pt,
-      fill: styles.app-fill,
-      stroke: styles.app-stroke,
-      width: self.width - self.pad * 4,
-      height: self.height - self.tcu-height - self.gap * 3 - self.pad * 2,
-    ),
-    args.named(),
-  )
-  proxim.node((in-center: (c, self.pad)), label, ..args)
+/// `mux: "tilemux"` or `mux: "unimux"` adds a bar below the app. With `mux: none`
+/// (the default), the app is centered. Named arguments in `..args` style the app
+/// node. Percentage dimensions are relative to the CU; a `height` override also
+/// sets the mux bar's height.
+#let app(self, tile, label, mux: none, ..args) = {
+  _apps(self, tile, (label,), mux, args.named())
+}
+
+/// Draw one application label or an array of labels side by side in one tile.
+///
+/// Defaults to `mux: "tilemux"`; also accepts `"unimux"` or `none`. Pass a common
+/// `fill` or one fill per label. Other options work as in `app(...)` and apply to
+/// every app box. An explicit `name` prefixes multiple apps (`name-0`, `name-1`,
+/// ...) and the mux (`name-mux`).
+#let shared-app(self, tile, labels, mux: "tilemux", ..args) = {
+  let labels = if type(labels) == array { labels } else { (labels,) }
+  _apps(self, tile, labels, mux, args.named())
 }
 
 /// Draw a labeled endpoint marker.
