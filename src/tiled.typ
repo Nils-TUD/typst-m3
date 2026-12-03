@@ -245,6 +245,23 @@
   proxim.node(pos, text(size: .9em, label), ..args)
 }
 
+#let _badge(body) = context {
+  let glyph-width = measure(body).width
+  let available-width = .8 * text.size
+  let size = if glyph-width > available-width {
+    text.size * (available-width / glyph-width)
+  } else {
+    text.size
+  }
+  box(
+    width: 1em,
+    height: 1em,
+    fill: styles.app-fill,
+    stroke: .5pt,
+    place(center + horizon, text(size: size, body)),
+  )
+}
+
 /// Populate one grid cell with a CU, an optional TCU, and an optional NoC link.
 ///
 /// `pos` is a `(column, row)` pair into the grid created by `grid(...)`. The / resulting content is
@@ -253,6 +270,8 @@
 ///
 /// - `cu-func` -- Function used to draw the compute unit, or `none`.
 /// - `tcu-func` -- Function used to draw the TCU, or `none`.
+/// - `id` -- Non-negative tile ID, or `none` to hide the badge (the default).
+///   The badge sits in the upper-left corner of the CU, or of the tile if it has no CU.
 /// - `connect-to-noc` -- Whether to add the vertical CU/TCU link and the TCU's
 ///   connection to the generated NoC row.
 #let tile(
@@ -261,8 +280,13 @@
   name,
   cu-func: cu-core,
   tcu-func: tcu,
+  id: none,
   connect-to-noc: true,
 ) = {
+  assert(
+    id == none or (type(id) == int and id >= 0),
+    message: "Tile ID must be a non-negative integer or none",
+  )
   let (column, row) = pos
   let c = coord(column, row)
   cetz.draw.group(name: name, {
@@ -295,25 +319,37 @@
         }
       }
     }
+    if id != none {
+      let target = if cu-func == none { "border" } else { "cu" }
+      cetz.draw.on-layer(1, proxim.node(
+        (in-north-west: target), text(size: .6em, _badge([#id])),
+        fill: none, stroke: none, inset: 0pt,
+      ))
+    }
   })
 }
 
 /// Populate the grid from an array of tile definitions.
 ///
-/// Each entry in `tiles` must be a dictionary with a `name` key and may override / `cu` and `tcu`
-/// with drawing functions. Entries are placed row-major from the / top-left corner. Extra named
-/// arguments are forwarded to `tile(...)`.
-#let tiles(self, tiles, ..args) = {
+/// Each entry must be a dictionary with a `name` key and may override `cu` and `tcu`
+/// with drawing functions or `none`. Entries are placed row-major from the top-left.
+/// `numbered: true` assigns IDs in placement order, starting at one. An entry's
+/// `id` (including `none`) takes precedence over any shared or automatic ID.
+/// Extra named arguments are forwarded to `tile(...)`.
+#let tiles(self, tiles, numbered: false, ..args) = {
   assert(type(tiles) == array)
+  let options = args.named()
   let (x, y) = (0, 0)
-  for t in tiles {
+  for (index, t) in tiles.enumerate() {
     assert(type(t) == dictionary)
     let (name, cu-func, tcu-func) = (
       t.at("name"),
       t.at("cu", default: cu-core),
       t.at("tcu", default: tcu),
     )
-    tile(self, (x, y), name, cu-func: cu-func, tcu-func: tcu-func, ..args)
+    let default-id = if numbered { index + 1 } else { none }
+    let id = t.at("id", default: options.at("id", default: default-id))
+    tile(self, (x, y), name, cu-func: cu-func, tcu-func: tcu-func, ..(options + (id: id)))
 
     x += 1
     if x == self.columns {
