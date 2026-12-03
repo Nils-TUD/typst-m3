@@ -458,6 +458,48 @@
   _apps(self, tile, labels, mux, args.named())
 }
 
+/// Draw exclusive region badges in one row along the bottom of a tile's CU.
+///
+/// Each region is a `(tile-id, generation)` pair of non-negative integers,
+/// displayed as `TmGn` for tile m, generation n. The row reserves space for at
+/// least four badges; an empty array draws nothing.
+#let exregs(self, tile, regions, fill: styles.app-fill) = {
+  assert(type(regions) == array, message: "regions must be an array of (tile-id, generation) pairs")
+  if regions.len() == 0 { return }
+
+  let labels = regions.map(region => {
+    assert(
+      type(region) == array and region.len() == 2 and region.all(value => type(value) == int and value >= 0),
+      message: "Each region must be a (tile-id, generation) pair of non-negative integers",
+    )
+    let (id, generation) = region
+    text(size: .8em)[T#(id)G#generation]
+  })
+
+  let cu = tile + ".cu"
+  cetz.draw.get-ctx(ctx => {
+    let (cu-width, cu-height) = proxim.coord.resolve-node-size(ctx, 100%, 100%, relative-to: cu)
+    let pad = cetz.util.resolve-number(ctx, self.pad)
+    let columns = calc.max(4, labels.len())
+    let gap = calc.min(pad, cu-width / (columns * 4))
+    let width = (cu-width - (columns + 1) * gap) / columns
+    let height = cu-height / 4
+    let bottom = calc.min(pad, height)
+    let box-style = (width: width, height: height, inset: 0pt, radius: 1pt, fill: fill, stroke: styles.app-stroke)
+
+    for (index, label) in labels.enumerate() {
+      let (label-width, label-height) = cetz.util.measure(ctx, label)
+      let factor = calc.min(1, .9 * width / label-width, .9 * height / label-height)
+      let left = gap + index * (width + gap)
+      proxim.node(
+        (in-south-west: (cu, (left, bottom))),
+        scale(x: factor * 100%, y: factor * 100%, reflow: true, label),
+        ..box-style,
+      )
+    }
+  })
+}
+
 /// Draw a labeled endpoint marker.
 ///
 /// The endpoint is rendered as a small circle at `anchor` with its label centered / on top. Named
