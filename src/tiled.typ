@@ -229,23 +229,6 @@
   })
 }
 
-/// Draw a TCU block.
-///
-/// Named arguments in `..args` are forwarded to `proxim.node`.
-#let tcu(self, pos, label: [TCU], ..args) = {
-  let args = cetz.util.merge-dictionary(
-    (
-      radius: 1pt,
-      fill: styles.tcu-fill,
-      stroke: styles.tcu-stroke,
-      width: self.tcu-width,
-      height: self.tcu-height,
-    ),
-    args.named(),
-  )
-  proxim.node(pos, text(size: .9em, label), ..args)
-}
-
 #let _badge(body) = context {
   let glyph-width = measure(body).width
   let available-width = .8 * text.size
@@ -261,6 +244,46 @@
     stroke: .5pt,
     place(center + horizon, text(size: size, body)),
   )
+}
+
+/// Draw a TCU block.
+///
+/// The upper-right badges show `locked` (`true` for `L`, `false` for an empty
+/// square) and `generation` (a non-negative integer). `none` omits either badge.
+/// Named arguments in `..args` are forwarded to `proxim.node`.
+#let tcu(self, pos, label: [TCU], locked: none, generation: none, ..args) = {
+  assert(locked == none or type(locked) == bool, message: "locked must be a boolean or none")
+  assert(
+    generation == none or (type(generation) == int and generation >= 0),
+    message: "generation must be a non-negative integer or none",
+  )
+
+  let args = cetz.util.merge-dictionary(
+    (
+      radius: 1pt,
+      fill: styles.tcu-fill,
+      stroke: styles.tcu-stroke,
+      width: self.tcu-width,
+      height: self.tcu-height,
+    ),
+    args.named(),
+  )
+  // Match Proxim's default rect name when the caller doesn't name the TCU.
+  let name = args.at("name", default: "__r__")
+  proxim.node(pos, text(size: .9em, label), ..args)
+
+  if locked != none or generation != none {
+    let badges = stack(
+      dir: ltr,
+      if locked != none { _badge(if locked { [L] } else { [] }) },
+      if generation != none { _badge([#generation]) },
+    )
+    // Keep the overlay's temporary rect from replacing the unnamed TCU's anchors.
+    cetz.draw.group(proxim.node(
+      (in-north-east: name), text(size: .6em, badges),
+      fill: none, stroke: none, inset: 0pt,
+    ))
+  }
 }
 
 /// Populate one grid cell with a CU, an optional TCU, and an optional NoC link.
