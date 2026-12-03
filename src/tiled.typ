@@ -253,6 +253,7 @@
 ///
 /// - `cu-func` -- Function used to draw the compute unit, or `none`.
 /// - `tcu-func` -- Function used to draw the TCU, or `none`.
+/// - `id` -- Non-negative tile ID, or `none` to hide the label (the default).
 /// - `connect-to-noc` -- Whether to add the vertical CU/TCU link and the TCU's
 ///   connection to the generated NoC row.
 #let tile(
@@ -261,8 +262,13 @@
   name,
   cu-func: cu-core,
   tcu-func: tcu,
+  id: none,
   connect-to-noc: true,
 ) = {
+  assert(
+    id == none or (type(id) == int and id >= 0),
+    message: "Tile ID must be a non-negative integer or none",
+  )
   let (column, row) = pos
   let c = coord(column, row)
   cetz.draw.group(name: name, {
@@ -295,25 +301,41 @@
         }
       }
     }
+    if id != none {
+      proxim.node(
+        (in-south-west: (c, (self.pad, self.gap))),
+        body-pos: "south-west",
+        inset: 0pt,
+        stroke: none,
+        fill: none,
+        name: "id",
+        [Tile #id],
+      )
+    }
   })
 }
 
 /// Populate the grid from an array of tile definitions.
 ///
-/// Each entry in `tiles` must be a dictionary with a `name` key and may override / `cu` and `tcu`
-/// with drawing functions. Entries are placed row-major from the / top-left corner. Extra named
-/// arguments are forwarded to `tile(...)`.
-#let tiles(self, tiles, ..args) = {
+/// Each entry must be a dictionary with a `name` key and may override `cu` and `tcu`
+/// with drawing functions or `none`. Entries are placed row-major from the top-left.
+/// `numbered: true` assigns IDs in placement order, starting at one. An entry's
+/// `id` (including `none`) takes precedence over any shared or automatic ID.
+/// Extra named arguments are forwarded to `tile(...)`.
+#let tiles(self, tiles, numbered: false, ..args) = {
   assert(type(tiles) == array)
+  let options = args.named()
   let (x, y) = (0, 0)
-  for t in tiles {
+  for (index, t) in tiles.enumerate() {
     assert(type(t) == dictionary)
     let (name, cu-func, tcu-func) = (
       t.at("name"),
       t.at("cu", default: cu-core),
       t.at("tcu", default: tcu),
     )
-    tile(self, (x, y), name, cu-func: cu-func, tcu-func: tcu-func, ..args)
+    let default-id = if numbered { index + 1 } else { none }
+    let id = t.at("id", default: options.at("id", default: default-id))
+    tile(self, (x, y), name, cu-func: cu-func, tcu-func: tcu-func, ..(options + (id: id)))
 
     x += 1
     if x == self.columns {
