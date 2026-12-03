@@ -229,10 +229,35 @@
   })
 }
 
+#let _badge(body) = context {
+  let glyph-width = measure(body).width
+  let available-width = .8 * text.size
+  let size = if glyph-width > available-width {
+    text.size * (available-width / glyph-width)
+  } else {
+    text.size
+  }
+  box(
+    width: 1em,
+    height: 1em,
+    fill: styles.app-fill,
+    stroke: .5pt,
+    place(center + horizon, text(size: size, body)),
+  )
+}
+
 /// Draw a TCU block.
 ///
+/// The upper-right badges show `locked` (`true` for a lock, `false` for an empty
+/// square) and `generation` (a non-negative integer). `none` omits either badge.
 /// Named arguments in `..args` are forwarded to `proxim.node`.
-#let tcu(self, pos, label: [TCU], ..args) = {
+#let tcu(self, pos, label: [TCU], locked: none, generation: none, ..args) = {
+  assert(locked == none or type(locked) == bool, message: "locked must be a boolean or none")
+  assert(
+    generation == none or (type(generation) == int and generation >= 0),
+    message: "generation must be a non-negative integer or none",
+  )
+
   let args = cetz.util.merge-dictionary(
     (
       radius: 1pt,
@@ -243,7 +268,24 @@
     ),
     args.named(),
   )
+  // Match Proxim's default rect name when the caller doesn't name the TCU.
+  let name = args.at("name", default: "__r__")
   proxim.node(pos, text(size: .9em, label), ..args)
+
+  if locked != none or generation != none {
+    // include ascender and descender, otherwise lock does not look centered vertically
+    let lock = text(top-edge: "ascender", bottom-edge: "descender", emoji.lock)
+    let badges = stack(
+      dir: ltr,
+      if locked != none { _badge(if locked { lock } else { [] }) },
+      if generation != none { _badge([#generation]) },
+    )
+    // Keep the overlay's temporary rect from replacing the unnamed TCU's anchors.
+    cetz.draw.group(proxim.node(
+      (in-north-east: name), text(size: .8em, badges),
+      fill: none, stroke: none, inset: 0pt,
+    ))
+  }
 }
 
 /// Populate one grid cell with a CU, an optional TCU, and an optional NoC link.
