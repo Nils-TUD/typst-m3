@@ -270,9 +270,35 @@
   )
   // Match Proxim's default rect name when the caller doesn't name the TCU.
   let name = args.at("name", default: "__r__")
-  proxim.node(pos, text(size: .9em, label), ..args)
+  let has-badges = locked != none or generation != none
+  let label = text(size: .9em, label)
+  if not has-badges or "body-pos" in args {
+    proxim.node(pos, label, ..args)
+  } else {
+    let angle = args.at("body-angle", default: 0deg)
+    let inset = args.at("inset", default: .3em)
+    let alignment = args.at("body-align", default: center)
+    let body = box(inset: inset, rotate(angle, label))
+    cetz.draw.get-ctx(ctx => {
+      // match proxim's rotated auto size
+      let (width, height) = cetz.util.measure(ctx, rotate(angle, reflow: true, body))
+      proxim.node(
+        pos,
+        [],
+        ..args,
+        width: if args.width == auto { width } else { args.width },
+        height: if args.height == auto { height } else { args.height },
+        inset: 0pt,
+      )
+      cetz.draw.group(cetz.draw.content(
+        (name + ".north", 60%, name + ".south"),
+        align(alignment, body),
+        anchor: "center",
+      ))
+    })
+  }
 
-  if locked != none or generation != none {
+  if has-badges {
     // include ascender and descender, otherwise lock does not look centered vertically
     let lock = text(top-edge: "ascender", bottom-edge: "descender", emoji.lock)
     let badges = stack(
